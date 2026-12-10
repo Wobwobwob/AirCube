@@ -5,7 +5,7 @@ This single file is compatible with both old and new Home Assistant:
   * Modern HA (zigpy >= 0.65.1, i.e. HA >= ~2024.8):
         Full quirks v2 support. Exposes eCO2, tVOC and AQI sensors from the
         custom 0xFC01 cluster plus a Brightness number on the Analog Output
-        cluster.
+        cluster, and an LED color override (switch + hue slider) on 0xFC01.
 
   * Old HA (zigpy < 0.65, e.g. HA 2024.1.x):
         `zigpy.quirks.v2` does not exist yet, so importing QuirkBuilder raises
@@ -26,7 +26,7 @@ import zigpy.types as t
 
 
 class AirQualityCluster(CustomCluster):
-    """AirCube custom air quality cluster (0xFC01) — read-only sensors."""
+    """AirCube custom cluster (0xFC01) — air quality sensors + LED color override."""
 
     cluster_id = 0xFC01
     name = "AirCube Air Quality"
@@ -41,6 +41,12 @@ class AirQualityCluster(CustomCluster):
         )
         aqi = ZCLAttributeDef(
             id=0x0002, type=t.uint16_t, is_manufacturer_specific=False
+        )
+        led_override = ZCLAttributeDef(
+            id=0x0010, type=t.Bool, is_manufacturer_specific=False
+        )
+        led_hue = ZCLAttributeDef(
+            id=0x0011, type=t.uint16_t, is_manufacturer_specific=False
         )
 
 
@@ -114,6 +120,26 @@ if _HAS_QUIRKS_V2:
             entity_type=EntityType.STANDARD,
             translation_key="brightness",
             fallback_name="Brightness",
+        )
+        .switch(
+            AirQualityCluster.AttributeDefs.led_override.name,
+            AirQualityCluster.cluster_id,
+            endpoint_id=10,
+            entity_type=EntityType.STANDARD,
+            translation_key="led_color_override",
+            fallback_name="LED color override",
+        )
+        .number(
+            AirQualityCluster.AttributeDefs.led_hue.name,
+            AirQualityCluster.cluster_id,
+            endpoint_id=10,
+            min_value=0,
+            max_value=359,
+            step=1,
+            mode="slider",
+            entity_type=EntityType.STANDARD,
+            translation_key="led_hue",
+            fallback_name="LED hue",
         )
         .add_to_registry()
     )

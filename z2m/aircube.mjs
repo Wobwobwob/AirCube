@@ -14,6 +14,8 @@
  *     0x0000 = eco2  (uint16, ppm)   -> Equivalent CO2
  *     0x0001 = etvoc (uint16, ppb)   -> VOC parts
  *     0x0002 = aqi   (uint16, 0-500) -> VOC level (TVOC-derived)
+ *     0x0010 = led_override (bool, writable)   -> LED shows led_hue instead of air quality
+ *     0x0011 = led_hue (uint16, 0-359, writable) -> LED override hue; writing it turns the override on
  *   Analog Output 0x000D  -> Brightness (writable, 0-100%)
  *   Temperature 0x0402, Humidity 0x0405
  *   Pro only: CO2 0x040D (SCD41), Illuminance 0x0400 (VCNL4040)
@@ -43,6 +45,27 @@ const whenClusterPresent = (cluster, extend) => ({
     ],
 });
 
+/**
+ * The firmware turns the LED override on whenever a hue is written. Mirror that
+ * in Z2M's state right away instead of depending on an attribute report.
+ */
+const ledHue = (args) => {
+    const extend = m.numeric(args);
+    const [tz] = extend.toZigbee;
+    return {
+        ...extend,
+        toZigbee: [
+            {
+                ...tz,
+                convertSet: async (entity, key, value, meta) => {
+                    const result = await tz.convertSet(entity, key, value, meta);
+                    return {...result, state: {...result?.state, led_color_override: 'ON'}};
+                },
+            },
+        ],
+    };
+};
+
 const definition = {
     zigbeeModel: ['AirCube'],
     model: 'AirCube',
@@ -56,6 +79,8 @@ const definition = {
                 eco2: {name: 'eco2', ID: 0x0000, type: Zcl.DataType.UINT16},
                 etvoc: {name: 'etvoc', ID: 0x0001, type: Zcl.DataType.UINT16},
                 aqi: {name: 'aqi', ID: 0x0002, type: Zcl.DataType.UINT16},
+                ledOverride: {name: 'ledOverride', ID: 0x0010, type: Zcl.DataType.BOOLEAN, write: true},
+                ledHue: {name: 'ledHue', ID: 0x0011, type: Zcl.DataType.UINT16, write: true, max: 359},
             },
             commands: {},
             commandsResponse: {},
@@ -110,6 +135,30 @@ const definition = {
             valueStep: 1,
             precision: 0,
             reporting: {min: '10_SECONDS', max: '1_MINUTE', change: 5},
+        }),
+        m.binary({
+            name: 'led_color_override',
+            label: 'LED color override',
+            cluster: AIR_QUALITY_CLUSTER,
+            attribute: 'ledOverride',
+            description: 'Show LED hue instead of the air quality color (off = automatic)',
+            valueOn: ['ON', 1],
+            valueOff: ['OFF', 0],
+            access: 'ALL',
+            // Lets the cube report the switch turning on when a hue is written
+            reporting: {min: 0, max: '1_HOUR', change: 0},
+        }),
+        ledHue({
+            name: 'led_hue',
+            label: 'LED hue',
+            cluster: AIR_QUALITY_CLUSTER,
+            attribute: 'ledHue',
+            description: 'LED color as hue in degrees; setting it turns the LED color override on',
+            unit: '°',
+            access: 'ALL',
+            valueMin: 0,
+            valueMax: 359,
+            valueStep: 1,
         }),
         whenClusterPresent('msCO2', m.co2()),
         whenClusterPresent('msIlluminanceMeasurement', m.illuminance()),

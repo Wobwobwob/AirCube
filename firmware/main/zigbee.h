@@ -95,6 +95,25 @@ void zigbee_start_pairing(void);
  */
 bool zigbee_is_pairing(void);
 
+/**
+ * @brief Get the LED color override set over Zigbee.
+ *
+ * When a coordinator writes a hue (custom cluster 0xFC01), the LED shows that
+ * hue instead of the air-quality color until the override is switched off.
+ * The override lives in RAM only (no flash writes).
+ *
+ * @param[out] hue_deg Override hue in degrees (0-359), valid when true is returned
+ * @return true if the LED should show the override hue
+ */
+bool zigbee_get_led_override(uint16_t *hue_deg);
+
+/**
+ * @brief Restore an LED override retained across a warm restart.
+ *
+ * Call before zigbee_init() so the cluster attributes start with these values.
+ */
+void zigbee_restore_led_override(bool active, uint16_t hue_deg);
+
 #ifdef __cplusplus
 }
 #endif

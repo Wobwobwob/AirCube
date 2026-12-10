@@ -78,7 +78,7 @@ This single file is compatible with both old and new Home Assistant:
   * Modern HA (zigpy >= 0.65.1, i.e. HA >= ~2024.8):
         Full quirks v2 support. Exposes eCO2, tVOC and AQI sensors from the
         custom 0xFC01 cluster plus a Brightness number on the Analog Output
-        cluster.
+        cluster, and an LED color override (switch + hue slider) on 0xFC01.
 
   * Old HA (zigpy < 0.65, e.g. HA 2024.1.x):
         `zigpy.quirks.v2` does not exist yet, so importing QuirkBuilder raises
@@ -99,7 +99,7 @@ import zigpy.types as t
 
 
 class AirQualityCluster(CustomCluster):
-    """AirCube custom air quality cluster (0xFC01) — read-only sensors."""
+    """AirCube custom cluster (0xFC01) — air quality sensors + LED color override."""
 
     cluster_id = 0xFC01
     name = "AirCube Air Quality"
@@ -114,6 +114,12 @@ class AirQualityCluster(CustomCluster):
         )
         aqi = ZCLAttributeDef(
             id=0x0002, type=t.uint16_t, is_manufacturer_specific=False
+        )
+        led_override = ZCLAttributeDef(
+            id=0x0010, type=t.Bool, is_manufacturer_specific=False
+        )
+        led_hue = ZCLAttributeDef(
+            id=0x0011, type=t.uint16_t, is_manufacturer_specific=False
         )
 
 
@@ -187,6 +193,26 @@ if _HAS_QUIRKS_V2:
             entity_type=EntityType.STANDARD,
             translation_key="brightness",
             fallback_name="Brightness",
+        )
+        .switch(
+            AirQualityCluster.AttributeDefs.led_override.name,
+            AirQualityCluster.cluster_id,
+            endpoint_id=10,
+            entity_type=EntityType.STANDARD,
+            translation_key="led_color_override",
+            fallback_name="LED color override",
+        )
+        .number(
+            AirQualityCluster.AttributeDefs.led_hue.name,
+            AirQualityCluster.cluster_id,
+            endpoint_id=10,
+            min_value=0,
+            max_value=359,
+            step=1,
+            mode="slider",
+            entity_type=EntityType.STANDARD,
+            translation_key="led_hue",
+            fallback_name="LED hue",
         )
         .add_to_registry()
     )
@@ -286,7 +312,7 @@ else:
 
 ## A4 -- Verify Sensors
 
-Go to **Settings > Zigbee > Devices** (**Settings > Devices & Services > ZHA** on HA 2026.1 and earlier) and click on the AirCube device. You should see six entities:
+Go to **Settings > Zigbee > Devices** (**Settings > Devices & Services > ZHA** on HA 2026.1 and earlier) and click on the AirCube device. You should see eight entities:
 
 | Entity | What It Does | Unit |
 |--------|-------------|------|
@@ -296,10 +322,14 @@ Go to **Settings > Zigbee > Devices** (**Settings > Devices & Services > ZHA** o
 | tVOC | eTVOC concentration | ppb |
 | VOC Level | TVOC-derived VOC Level (0--500) | -- |
 | Brightness | LED brightness (slider) | 0--100 |
+| LED color override | Show LED hue instead of the air quality color (switch) | on/off |
+| LED hue | LED color while the override is on (slider) | 0--359° |
 
 > Temperature and humidity are detected automatically by ZHA. eCO2, eTVOC, and VOC Level come from the custom quirk. The brightness slider uses the standard Analog Output cluster.
 
-**AirCube Pro** shows two more entities, for eight total:
+> **LED color override:** setting **LED hue** (0--359°, e.g. 0 red, 120 green, 240 blue) makes the LED show that color instead of the air quality color, and turns **LED color override** on. Turn the override off to go back to the automatic air quality color. The override is kept across the firmware's own restarts but not across a power cycle, and is never written to flash. Brightness stays controlled by the Brightness slider.
+
+**AirCube Pro** shows two more entities, for ten total:
 
 | Entity | What It Does | Unit |
 |--------|-------------|------|
@@ -446,7 +476,7 @@ Two mistakes that are easy to make here:
 
 ## B7 -- Verify Sensors
 
-Go to **Settings > Devices & Services > MQTT** and click on the AirCube. You should see six entities:
+Go to **Settings > Devices & Services > MQTT** and click on the AirCube. You should see eight entities:
 
 | Entity | What It Does | Unit |
 |--------|-------------|------|
@@ -456,8 +486,10 @@ Go to **Settings > Devices & Services > MQTT** and click on the AirCube. You sho
 | VOC parts | eTVOC concentration | ppb |
 | VOC level | TVOC-derived VOC Level (0--500) | -- |
 | Brightness | LED brightness (slider) | 0--100 |
+| LED color override | Show LED hue instead of the air quality color (switch) | on/off |
+| LED hue | LED color while the override is on (slider) | 0--359° |
 
-On the **Pro**, two more entities appear from the dedicated sensors when using **Zigbee2MQTT 2.x with `aircube.mjs`**: **CO2** (true CO2 from the SCD41, in ppm) and **Illuminance** (ambient light from the VCNL4040, in lx). These are absent on the Base. The legacy Zigbee2MQTT 1.x `aircube.js` converter exposes only the six core entities.
+On the **Pro**, two more entities appear from the dedicated sensors when using **Zigbee2MQTT 2.x with `aircube.mjs`**: **CO2** (true CO2 from the SCD41, in ppm) and **Illuminance** (ambient light from the VCNL4040, in lx). These are absent on the Base. The legacy Zigbee2MQTT 1.x `aircube.js` converter exposes only the six core entities (no LED color override).
 
 > If the device card says *"Automatically generated definition"*, the converter did **not** load. See the troubleshooting section below.
 

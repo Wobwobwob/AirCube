@@ -11,6 +11,8 @@ typedef struct {
     uint16_t voc_level;
     uint16_t co2_level;
     bool auto_dim_night;
+    bool led_override;          // LED color set over Zigbee instead of air quality
+    uint16_t led_override_hue;  // Override hue in degrees (0-359)
 } restart_visual_state_t;
 
 // Inspect retained RTC memory and the reset reason. Call once, early in app_main.

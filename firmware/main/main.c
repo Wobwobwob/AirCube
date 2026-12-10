@@ -668,6 +668,11 @@ void app_main(void)
     // Transitions happen via NVS flags + reboot (see radio_mode.h).
     radio_mode_init();
     if (radio_mode_is_zigbee_mode()) {
+        // Keep a Zigbee-set LED color across warm restarts (cleared on power loss)
+        if (restored_visual) {
+            zigbee_restore_led_override(restored_visual_state.led_override,
+                                        restored_visual_state.led_override_hue);
+        }
         // Zigbee End Device (steers immediately if a pairing was requested)
         zigbee_init();
     } else {
@@ -709,6 +714,7 @@ void app_main(void)
             .co2_level = (uint16_t)current_co2_level,
             .auto_dim_night = auto_dim_is_night(),
         };
+        live_visual.led_override = zigbee_get_led_override(&live_visual.led_override_hue);
         restart_state_update_visual(&live_visual);
         
         // ── Pairing mode: flash blue at 2 Hz ──
@@ -737,7 +743,11 @@ void app_main(void)
             was_co2_worse = co2_is_worse;
         }
 
-        if (display_level >= AQI_MAX) {
+        uint16_t override_hue_deg;
+        if (zigbee_get_led_override(&override_hue_deg)) {
+            // Color set over Zigbee wins until switched back to auto
+            target_hue = (uint16_t)(((uint32_t)override_hue_deg * 65536u) / 360u);
+        } else if (display_level >= AQI_MAX) {
             target_hue = 0;  // Red for high severity
         } else {
             target_hue = aqi_to_hue(display_level);

@@ -49,6 +49,8 @@ static const char *TAG = "zigbee";
 #define ATTR_ECO2_ID                0x0000   /* uint16 – ppm   */
 #define ATTR_ETVOC_ID               0x0001   /* uint16 – ppb   */
 #define ATTR_AQI_ID                 0x0002   /* uint16 – TVOC-derived VOC Level (0-500)   */
+#define ATTR_LED_OVERRIDE_ID        0x0010   /* bool   – LED shows led_hue instead of air quality (writable) */
+#define ATTR_LED_HUE_ID             0x0011   /* uint16 – LED override hue, degrees 0-359 (writable)         */
 
 /* Analog Output cluster (0x000D) for brightness – standard cluster so
    ZCL Write Attributes from coordinators is handled natively by ZBOSS. */
@@ -75,6 +77,10 @@ static uint32_t      s_rejoin_backoff_ms = 0;
 static uint8_t       s_sw_build_id[SW_BUILD_ZCL_BUF_LEN];
 static uint8_t       s_init_fail_count = 0;
 #define INIT_FAIL_MAX  5  /* Reboot after this many consecutive init failures */
+
+/* LED color override (RAM only; retained across warm restarts by main.c) */
+static volatile bool     s_led_override     = false;
+static volatile uint16_t s_led_override_hue = 0;
 
 #define PAIRING_TIMEOUT_MS      60000   /* Auto-cancel pairing after 60 s */
 #define REJOIN_BACKOFF_INIT_MS  1000    /* First rejoin attempt after 1 s  */
@@ -501,6 +507,19 @@ static esp_zb_cluster_list_t *create_cluster_list(void)
         ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
         &default_val));
 
+    /* LED color override: writing led_hue switches the LED to that hue;
+       writing led_override = false returns it to the air-quality color. */
+    uint8_t led_override_val = s_led_override ? 1 : 0;
+    uint16_t led_hue_val = s_led_override_hue;
+    ESP_ERROR_CHECK(esp_zb_custom_cluster_add_custom_attr(custom_cluster,
+        ATTR_LED_OVERRIDE_ID, ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+        ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
+        &led_override_val));
+    ESP_ERROR_CHECK(esp_zb_custom_cluster_add_custom_attr(custom_cluster,
+        ATTR_LED_HUE_ID, ESP_ZB_ZCL_ATTR_TYPE_U16,
+        ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
+        &led_hue_val));
+
     ESP_ERROR_CHECK(esp_zb_cluster_list_add_custom_cluster(cluster_list,
         custom_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
 
@@ -714,7 +733,7 @@ static void apply_zigbee_tx_power(void)
 #endif
 }
 
-/* ── Action handler (brightness writes via Analog Output cluster) ─────── */
+/* ── Action handler (brightness via Analog Output, LED color via 0xFC01) ─ */
 
 static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
                                    const void *message)
@@ -733,6 +752,30 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
             /* Shared write path: applies, persists to NVS, reports back */
             button_set_brightness_percent((int)(raw + 0.5f));
             ESP_LOGI(TAG, "Brightness set to %.0f%% via Zigbee", raw);
+        }
+        else if (m->info.dst_endpoint == AIRCUBE_ENDPOINT &&
+                 m->info.cluster == CUSTOM_CLUSTER_ID &&
+                 m->attribute.id == ATTR_LED_HUE_ID)
+        {
+            /* Setting a hue implies the override. Updating the attribute lets
+               the stack report it if the coordinator configured reporting;
+               no explicit report_attr() here: it asserts for attributes
+               without a reporting entry. */
+            s_led_override_hue = *(uint16_t *)m->attribute.data.value % 360;
+            s_led_override = true;
+            uint8_t on = 1;
+            esp_zb_zcl_set_attribute_val(AIRCUBE_ENDPOINT, CUSTOM_CLUSTER_ID,
+                ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_LED_OVERRIDE_ID, &on, false);
+            ESP_LOGI(TAG, "LED color override: hue %u via Zigbee",
+                     (unsigned)s_led_override_hue);
+        }
+        else if (m->info.dst_endpoint == AIRCUBE_ENDPOINT &&
+                 m->info.cluster == CUSTOM_CLUSTER_ID &&
+                 m->attribute.id == ATTR_LED_OVERRIDE_ID)
+        {
+            s_led_override = *(uint8_t *)m->attribute.data.value != 0;
+            ESP_LOGI(TAG, "LED color override %s via Zigbee",
+                     s_led_override ? "on" : "off (air quality)");
         }
     }
     return ESP_OK;
@@ -951,4 +994,21 @@ bool zigbee_is_pairing(void)
         return false;
     }
     return true;
+}
+
+bool zigbee_get_led_override(uint16_t *hue_deg)
+{
+    if (!s_led_override) {
+        return false;
+    }
+    if (hue_deg) {
+        *hue_deg = s_led_override_hue;
+    }
+    return true;
+}
+
+void zigbee_restore_led_override(bool active, uint16_t hue_deg)
+{
+    s_led_override_hue = hue_deg % 360;
+    s_led_override = active;
 }
